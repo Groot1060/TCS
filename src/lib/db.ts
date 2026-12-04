@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { ensureSeeded } from "./seed";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR =
+  process.env.VERCEL === "1"
+    ? path.join("/tmp", "tcs-nqt-pro-data")
+    : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "tcs-nqt-pro.db");
 
 let dbInstance: DatabaseSync | null = null;
