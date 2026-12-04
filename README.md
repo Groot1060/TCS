@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TCS NQT PRO — Exam Simulator & Preparation Platform
 
-## Getting Started
+**Practice Smart. Analyze Mistakes. Crack TCS NQT.**
 
-First, run the development server:
+## Key Features
+- **100-Question Configurable Full Mock Simulator**: 5 sections (Numerical Ability, Verbal Ability, Reasoning Ability, Advanced Quant & Logical, Programming & Coding) + 2026 Official-Style Pattern preset + Custom Paper Configurator.
+- **Full-Screen CBT Exam Console**: Question palette (Green / Red / Purple / Grey / Answered & Review), countdown timer, auto-save, accidental refresh guard, on-screen calculator & rough scratchpad, and auto-submit.
+- **1,000+ Structured Question Bank**: Original TCS NQT-style questions across 5 subjects and 91 syllabus topics, with verified answer keys, step-by-step explanations, shortcuts, and transparent provenance labels.
+- **Topic-Wise Practice**: Choose 10, 20, 30, 50, or 100 questions and Easy, Medium, Hard, or Mixed difficulty.
+- **Sandboxed Coding Playground**: Monaco Editor with Python (default), Java, and C++, sample & hidden test cases, pass percentage, and submission history.
+- **Mistake Book**: Automatic tracking of wrong answers, personal notes, difficulty flags, mastery toggle, and Mistake Recovery Mock generation.
+- **Performance Analytics & Admin Panel**: Interactive Recharts analytics, single/bulk JSON & CSV question import, and usage statistics.
 
+## Local Development
 ```bash
+npm install
+cp .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`. The SQLite database (`data/tcs-nqt-pro.db`) is automatically initialized and seeded on first request.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Demo Accounts
+- **Student**: `student@tcsnqtpro.com` / `Student@123`
+- **Admin**: `admin@tcsnqtpro.com` / `Admin@123`
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deployment (Vercel + Supabase)
+1. Create a Supabase project and run `supabase/schema.sql` in the SQL Editor.
+2. Configure environment variables (`JWT_SECRET`, `JUDGE0_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, etc.) in Vercel.
+3. Deploy via `vercel --prod` or connect your Git repository to Vercel.

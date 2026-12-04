@@ -1,0 +1,342 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+
+interface SectionConfig {
+  subjectSlug: string;
+  name: string;
+  count: number;
+  minutes: number;
+}
+
+export async function POST(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const {
+      mode,
+      mockTestId,
+      subjectSlug,
+      topicSlug,
+      count = 20,
+      difficulty = "Mixed",
+      customSections,
+      strictNoBacktrack = false,
+    } = body;
+
+    const db = getDb();
+    let title = "TCS NQT Practice Test";
+    let questionIds: number[] = [];
+    let timeLimitSeconds = 1800;
+    const configMeta: Record<string, unknown> = {
+      strictNoBacktrack: Boolean(strictNoBacktrack),
+      sections: [],
+    };
+
+    if (mode === "full_mock") {
+      let sections: SectionConfig[] = [];
+      let totalMins = 131;
+
+      let mockSeed = 0;
+      let highProbBias = false;
+      let codingCount = 0;
+      let codingSectionMeta: { name: string; count: number; minutes: number } | null = null;
+
+      if (Array.isArray(customSections) && customSections.length > 0) {
+        sections = customSections;
+        totalMins = sections.reduce((s, sec) => s + Number(sec.minutes || 25), 0);
+        title = "Custom Configured Full Mock Test";
+      } else {
+        const mockRow = mockTestId
+          ? (db
+              .prepare("SELECT * FROM mock_tests WHERE id = ?")
+              .get(Number(mockTestId)) as
+              | {
+                  id: number;
+                  title: string;
+                  config_json: string;
+                  total_minutes: number;
+                }
+              | undefined)
+          : (db
+              .prepare("SELECT * FROM mock_tests ORDER BY id ASC LIMIT 1")
+              .get() as
+              | {
+                  id: number;
+                  title: string;
+                  config_json: string;
+                  total_minutes: number;
+                }
+              | undefined);
+
+        if (!mockRow) {
+          return NextResponse.json(
+            { error: "Mock test configuration not found." },
+            { status: 404 }
+          );
+        }
+
+        title = mockRow.title;
+        const parsed = JSON.parse(mockRow.config_json);
+        sections = parsed.sections || [];
+        totalMins = mockRow.total_minutes;
+        configMeta.strictNoBacktrack = Boolean(parsed.strictNoBacktrack);
+        mockSeed = Number(parsed.mockNumber || mockRow.id || 0);
+        highProbBias = Boolean(parsed.highProbability);
+        codingCount = Number(parsed.codingCount || 0);
+        codingSectionMeta = parsed.codingSection || null;
+      }
+
+      const sectionRanges: Array<{
+        name: string;
+        subjectSlug: string;
+        startIndex: number;
+        endIndex: number;
+        minutes: number;
+      }> = [];
+
+      for (const sec of sections) {
+        const rows = highProbBias
+          ? (db
+              .prepare(
+                `SELECT q.id FROM questions q
+                 JOIN subjects s ON s.id = q.subject_id
+                 JOIN topics t ON t.id = q.topic_id
+                 WHERE s.slug = ?
+                 ORDER BY
+                   CASE WHEN t.priority = 'High' AND ((q.id + ?) % 4 != 0) THEN 0 ELSE 1 END ASC,
+                   ((q.id * 2654435761 + ? * 1013904223) % 1000003) ASC
+                 LIMIT ?`
+              )
+              .all(sec.subjectSlug, mockSeed, mockSeed, Number(sec.count)) as Array<{ id: number }>)
+          : (db
+              .prepare(
+                `SELECT q.id FROM questions q
+                 JOIN subjects s ON s.id = q.subject_id
+                 WHERE s.slug = ?
+                 ORDER BY RANDOM()
+                 LIMIT ?`
+              )
+              .all(sec.subjectSlug, Number(sec.count)) as Array<{ id: number }>);
+
+        const startIndex = questionIds.length;
+        rows.forEach((r) => questionIds.push(r.id));
+        const endIndex = questionIds.length - 1;
+        if (endIndex >= startIndex) {
+          sectionRanges.push({
+            name: sec.name,
+            subjectSlug: sec.subjectSlug,
+            startIndex,
+            endIndex,
+            minutes: sec.minutes,
+          });
+        }
+      }
+
+      configMeta.sections = sectionRanges;
+
+      if (codingCount > 0) {
+        const easyMed = db
+          .prepare(
+            "SELECT id FROM coding_problems WHERE difficulty IN ('Easy', 'Medium') ORDER BY id ASC"
+          )
+          .all() as Array<{ id: number }>;
+        const medHard = db
+          .prepare(
+            "SELECT id FROM coding_problems WHERE difficulty IN ('Medium', 'Hard') ORDER BY id ASC"
+          )
+          .all() as Array<{ id: number }>;
+
+        const selectedCodingIds: number[] = [];
+        if (easyMed.length > 0) {
+          selectedCodingIds.push(easyMed[mockSeed % easyMed.length].id);
+        }
+        if (medHard.length > 0) {
+          let p2 = medHard[(mockSeed * 3 + 1) % medHard.length].id;
+          if (selectedCodingIds.includes(p2) && medHard.length > 1) {
+            p2 = medHard[(mockSeed * 3 + 2) % medHard.length].id;
+          }
+          selectedCodingIds.push(p2);
+        }
+        configMeta.codingProblemIds = selectedCodingIds;
+        configMeta.codingSection = codingSectionMeta || {
+          name: "Part B: Advanced Coding",
+          count: selectedCodingIds.length,
+          minutes: 90,
+        };
+      }
+
+      timeLimitSeconds = totalMins * 60;
+    } else if (mode === "section_mock") {
+      const subj = db
+        .prepare("SELECT * FROM subjects WHERE slug = ?")
+        .get(String(subjectSlug)) as
+        | { id: number; name: string; default_questions: number; default_minutes: number }
+        | undefined;
+
+      if (!subj) {
+        return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+      }
+
+      const qCount = Math.min(100, Math.max(5, Number(count || subj.default_questions)));
+      const rows = db
+        .prepare(
+          `SELECT id FROM questions WHERE subject_id = ? ORDER BY RANDOM() LIMIT ?`
+        )
+        .all(subj.id, qCount) as Array<{ id: number }>;
+
+      questionIds = rows.map((r) => r.id);
+      title = `${subj.name} — Section Mock`;
+      timeLimitSeconds = Math.round((qCount / subj.default_questions) * subj.default_minutes * 60);
+      configMeta.sections = [
+        {
+          name: subj.name,
+          subjectSlug: String(subjectSlug),
+          startIndex: 0,
+          endIndex: Math.max(0, questionIds.length - 1),
+          minutes: Math.round(timeLimitSeconds / 60),
+        },
+      ];
+    } else if (mode === "topic_practice") {
+      const qCount = [10, 20, 30, 50, 100].includes(Number(count))
+        ? Number(count)
+        : 20;
+
+      const conditions: string[] = [];
+      const params: (string | number)[] = [];
+
+      if (subjectSlug && subjectSlug !== "all") {
+        conditions.push("s.slug = ?");
+        params.push(String(subjectSlug));
+      }
+      if (topicSlug && topicSlug !== "all") {
+        conditions.push("t.slug = ?");
+        params.push(String(topicSlug));
+      }
+      if (difficulty && difficulty !== "Mixed") {
+        conditions.push("q.difficulty = ?");
+        params.push(String(difficulty));
+      }
+
+      const whereClause =
+        conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+      const rows = db
+        .prepare(
+          `SELECT q.id FROM questions q
+           JOIN subjects s ON s.id = q.subject_id
+           JOIN topics t ON t.id = q.topic_id
+           ${whereClause}
+           ORDER BY RANDOM()
+           LIMIT ?`
+        )
+        .all(...params, qCount) as Array<{ id: number }>;
+
+      questionIds = rows.map((r) => r.id);
+      title =
+        topicSlug && topicSlug !== "all"
+          ? `Topic Practice (${difficulty}) — ${topicSlug.replace(/-/g, " ")}`
+          : `Practice Set (${difficulty})`;
+      timeLimitSeconds = Math.max(600, questionIds.length * 75);
+      configMeta.sections = [
+        {
+          name: title,
+          subjectSlug: subjectSlug || "mixed",
+          startIndex: 0,
+          endIndex: Math.max(0, questionIds.length - 1),
+          minutes: Math.round(timeLimitSeconds / 60),
+        },
+      ];
+    } else if (mode === "mistake_mock") {
+      const rows = db
+        .prepare(
+          `SELECT question_id as id FROM mistake_book
+           WHERE user_id = ? AND is_mastered = 0
+           ORDER BY is_difficult DESC, attempt_count DESC, RANDOM()
+           LIMIT ?`
+        )
+        .all(user.id, Math.min(50, Number(count || 25))) as Array<{ id: number }>;
+
+      if (rows.length === 0) {
+        return NextResponse.json(
+          { error: "No unmastered mistakes found in your Mistake Book." },
+          { status: 400 }
+        );
+      }
+
+      questionIds = rows.map((r) => r.id);
+      title = "Mistake Book Recovery Mock";
+      timeLimitSeconds = Math.max(600, questionIds.length * 75);
+      configMeta.sections = [
+        {
+          name: "Mistake Recovery",
+          subjectSlug: "mistakes",
+          startIndex: 0,
+          endIndex: questionIds.length - 1,
+          minutes: Math.round(timeLimitSeconds / 60),
+        },
+      ];
+    } else if (mode === "daily_challenge") {
+      const rows = db
+        .prepare(
+          `SELECT id FROM questions ORDER BY RANDOM() LIMIT 15`
+        )
+        .all() as Array<{ id: number }>;
+
+      questionIds = rows.map((r) => r.id);
+      title = `Daily Practice Challenge (${new Date().toISOString().slice(0, 10)})`;
+      timeLimitSeconds = 15 * 75;
+      configMeta.sections = [
+        {
+          name: "Daily Challenge",
+          subjectSlug: "mixed",
+          startIndex: 0,
+          endIndex: Math.max(0, questionIds.length - 1),
+          minutes: 19,
+        },
+      ];
+    } else {
+      return NextResponse.json({ error: "Invalid test mode." }, { status: 400 });
+    }
+
+    if (questionIds.length === 0) {
+      return NextResponse.json(
+        { error: "No matching questions found for the selected filters." },
+        { status: 404 }
+      );
+    }
+
+    const res = db
+      .prepare(
+        `INSERT INTO test_attempts (
+           user_id, mock_test_id, title, mode, status,
+           total_questions, time_limit_seconds, config_json, question_ids_json
+         ) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)`
+      )
+      .run(
+        user.id,
+        mockTestId ? Number(mockTestId) : null,
+        title,
+        String(mode),
+        questionIds.length,
+        timeLimitSeconds,
+        JSON.stringify(configMeta),
+        JSON.stringify(questionIds)
+      );
+
+    return NextResponse.json(
+      { attemptId: Number(res.lastInsertRowid), totalQuestions: questionIds.length },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("Start exam error:", error);
+    return NextResponse.json(
+      { error: "Failed to start examination." },
+      { status: 500 }
+    );
+  }
+}
