@@ -219,7 +219,7 @@ export async function GET() {
           : 0,
       avgTime: s.avg_time ?? 0,
     })),
-    recentTests: completedAttempts.slice(0, 10).map((a) => ({
+    recentTests: completedAttempts.slice(0, 50).map((a) => ({
       id: a.id,
       title: a.title,
       mode: a.mode,
@@ -231,10 +231,10 @@ export async function GET() {
       completedAt: a.completed_at,
     })),
     scoreTrend: completedAttempts
-      .slice(0, 10)
+      .slice(0, 20)
       .reverse()
       .map((a, idx) => ({
-        label: `Test ${idx + 1}`,
+        label: `#${idx + 1}`,
         title: a.title,
         score: a.score_percentage,
       })),

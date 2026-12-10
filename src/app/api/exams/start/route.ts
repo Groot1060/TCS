@@ -9,6 +9,51 @@ interface SectionConfig {
   minutes: number;
 }
 
+interface CandidateRow {
+  id: number;
+  topic_id: number;
+  question_text: string;
+}
+
+function pickDiverseUniqueQuestions(
+  candidates: CandidateRow[],
+  targetCount: number,
+  usedIds: Set<number>,
+  usedTexts: Set<string>
+): number[] {
+  const byTopic = new Map<number, CandidateRow[]>();
+  for (const row of candidates) {
+    if (usedIds.has(row.id) || usedTexts.has(row.question_text)) continue;
+    const list = byTopic.get(row.topic_id) || [];
+    list.push(row);
+    byTopic.set(row.topic_id, list);
+  }
+
+  const picked: number[] = [];
+  const topicQueues = Array.from(byTopic.values());
+  let round = 0;
+
+  while (picked.length < targetCount) {
+    let addedInRound = false;
+    for (const qList of topicQueues) {
+      if (picked.length >= targetCount) break;
+      if (round < qList.length) {
+        const item = qList[round];
+        if (!usedIds.has(item.id) && !usedTexts.has(item.question_text)) {
+          usedIds.add(item.id);
+          usedTexts.add(item.question_text);
+          picked.push(item.id);
+          addedInRound = true;
+        }
+      }
+    }
+    if (!addedInRound) break;
+    round++;
+  }
+
+  return picked;
+}
+
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) {
@@ -99,32 +144,46 @@ export async function POST(req: NextRequest) {
         minutes: number;
       }> = [];
 
+      const usedIds = new Set<number>();
+      const usedTexts = new Set<string>();
+
       for (const sec of sections) {
-        const rows = highProbBias
+        const candidates = highProbBias
           ? (db
               .prepare(
-                `SELECT q.id FROM questions q
+                `SELECT q.id, q.topic_id, q.question_text FROM questions q
                  JOIN subjects s ON s.id = q.subject_id
                  JOIN topics t ON t.id = q.topic_id
                  WHERE s.slug = ?
+                   AND q.question_text NOT LIKE '%[Practice Variant%'
+                   AND q.question_text NOT LIKE '%[Case %'
+                   AND q.question_text NOT LIKE '%(Set %'
                  ORDER BY
                    CASE WHEN t.priority = 'High' AND ((q.id + ?) % 4 != 0) THEN 0 ELSE 1 END ASC,
-                   ((q.id * 2654435761 + ? * 1013904223) % 1000003) ASC
-                 LIMIT ?`
+                   ((q.id * 2654435761 + ? * 1013904223) % 1000003) ASC`
               )
-              .all(sec.subjectSlug, mockSeed, mockSeed, Number(sec.count)) as Array<{ id: number }>)
+              .all(sec.subjectSlug, mockSeed, mockSeed) as CandidateRow[])
           : (db
               .prepare(
-                `SELECT q.id FROM questions q
+                `SELECT q.id, q.topic_id, q.question_text FROM questions q
                  JOIN subjects s ON s.id = q.subject_id
                  WHERE s.slug = ?
-                 ORDER BY RANDOM()
-                 LIMIT ?`
+                   AND q.question_text NOT LIKE '%[Practice Variant%'
+                   AND q.question_text NOT LIKE '%[Case %'
+                   AND q.question_text NOT LIKE '%(Set %'
+                 ORDER BY RANDOM()`
               )
-              .all(sec.subjectSlug, Number(sec.count)) as Array<{ id: number }>);
+              .all(sec.subjectSlug) as CandidateRow[]);
+
+        const picked = pickDiverseUniqueQuestions(
+          candidates,
+          Number(sec.count),
+          usedIds,
+          usedTexts
+        );
 
         const startIndex = questionIds.length;
-        rows.forEach((r) => questionIds.push(r.id));
+        picked.forEach((id) => questionIds.push(id));
         const endIndex = questionIds.length - 1;
         if (endIndex >= startIndex) {
           sectionRanges.push({

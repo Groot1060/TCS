@@ -51,6 +51,7 @@ export default function TestResultPage() {
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState<Record<string, unknown> | null>(null);
   const [questions, setQuestions] = useState<ResultQuestion[]>([]);
+  const [codingProblems, setCodingProblems] = useState<Array<Record<string, unknown>>>([]);
   const [filter, setFilter] = useState<"all" | "correct" | "incorrect" | "unattempted">("all");
 
   useEffect(() => {
@@ -70,6 +71,7 @@ export default function TestResultPage() {
         }
         setAttempt(d.attempt);
         setQuestions(d.questions || []);
+        setCodingProblems(d.codingProblems || []);
         setLoading(false);
       });
   }, [attemptId, router]);
@@ -300,6 +302,54 @@ export default function TestResultPage() {
             </div>
           </div>
         </div>
+
+        {/* Coding Problems Results (if present) */}
+        {codingProblems.length > 0 && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
+            <h2 className="font-bold text-base">Part B: Advanced Coding Performance</h2>
+            <div className="grid md:grid-cols-2 gap-4">
+              {codingProblems.map((cp, idx) => {
+                const cfg = (attempt.config || {}) as {
+                  codingResults?: Record<
+                    string,
+                    { status?: string; passedTests?: number; totalTests?: number; passPercentage?: number }
+                  >;
+                };
+                const res = cfg.codingResults?.[String(cp.id)];
+                return (
+                  <div
+                    key={String(cp.id)}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-sm">
+                        Problem {idx + 1}: {String(cp.title)}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full font-bold ${
+                          res?.passPercentage === 100
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : res
+                            ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                            : "bg-slate-100 text-slate-500 dark:bg-slate-800"
+                        }`}
+                      >
+                        {res
+                          ? `${res.status || "Submitted"} (${res.passedTests ?? 0}/${res.totalTests ?? 0} • ${res.passPercentage ?? 0}%)`
+                          : "Not Submitted"}
+                      </span>
+                    </div>
+                    {cp.solution_explanation ? (
+                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300">
+                        <strong>Solution Approach:</strong> {String(cp.solution_explanation)}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Question-by-Question Solutions */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">

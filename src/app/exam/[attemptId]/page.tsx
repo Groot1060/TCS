@@ -107,6 +107,7 @@ export default function ExamSimulatorPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [scratchNotes, setScratchNotes] = useState("");
   const [calcExpr, setCalcExpr] = useState("");
@@ -114,6 +115,7 @@ export default function ExamSimulatorPage() {
 
   const answersRef = useRef(answers);
   const timeTakenRef = useRef(timeTaken);
+  const codingOutputRef = useRef(codingOutput);
   const submittedRef = useRef(false);
 
   useEffect(() => {
@@ -123,6 +125,10 @@ export default function ExamSimulatorPage() {
   useEffect(() => {
     timeTakenRef.current = timeTaken;
   }, [timeTaken]);
+
+  useEffect(() => {
+    codingOutputRef.current = codingOutput;
+  }, [codingOutput]);
 
   useEffect(() => {
     fetch(`/api/exams/${attemptId}`, { cache: "no-store" })
@@ -170,22 +176,27 @@ export default function ExamSimulatorPage() {
     if (submittedRef.current) return;
     submittedRef.current = true;
     setSubmitting(true);
+    setSubmitError("");
     try {
       const res = await fetch(`/api/exams/${attemptId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           answers: answersRef.current,
+          codingResults: codingOutputRef.current,
           timeTakenSeconds: timeTakenRef.current,
         }),
       });
       if (res.ok) {
         router.replace(`/results/${attemptId}`);
       } else {
+        const errData = await res.json().catch(() => ({}));
+        setSubmitError(errData.error || "Failed to submit examination. Please try again.");
         submittedRef.current = false;
         setSubmitting(false);
       }
     } catch {
+      setSubmitError("Network error while submitting. Please check your connection and retry.");
       submittedRef.current = false;
       setSubmitting(false);
     }
@@ -888,6 +899,11 @@ export default function ExamSimulatorPage() {
               <strong>{questions.length}</strong> questions. Remaining time:{" "}
               <strong>{formatTime(remaining)}</strong>.
             </p>
+            {submitError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-medium">
+                {submitError}
+              </div>
+            )}
             <div className="flex justify-end gap-3 pt-2">
               <button
                 onClick={() => setShowConfirmModal(false)}

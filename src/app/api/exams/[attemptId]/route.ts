@@ -163,6 +163,7 @@ export async function POST(
   const { attemptId } = await context.params;
   const body = await req.json();
   const answersMap = (body.answers || {}) as Record<string, AnswerEntry>;
+  const codingResults = body.codingResults || null;
   const timeTakenSeconds = Math.max(0, Number(body.timeTakenSeconds || 0));
 
   const db = getDb();
@@ -178,24 +179,27 @@ export async function POST(
     return NextResponse.json({ alreadyCompleted: true, attemptId: Number(attemptId) });
   }
 
-  const questionIds = JSON.parse(String(attempt.question_ids_json)) as number[];
+  const questionIds = JSON.parse(String(attempt.question_ids_json || "[]")) as number[];
   const placeholders = questionIds.map(() => "?").join(",");
-  const questions = db
-    .prepare(
-      `SELECT q.id, q.correct_option, q.difficulty, s.name as subject_name, s.short_name as subject_short, t.name as topic_name
-       FROM questions q
-       JOIN subjects s ON s.id = q.subject_id
-       JOIN topics t ON t.id = q.topic_id
-       WHERE q.id IN (${placeholders})`
-    )
-    .all(...questionIds) as Array<{
-    id: number;
-    correct_option: string;
-    difficulty: string;
-    subject_name: string;
-    subject_short: string;
-    topic_name: string;
-  }>;
+  const questions =
+    questionIds.length > 0
+      ? (db
+          .prepare(
+            `SELECT q.id, q.correct_option, q.difficulty, s.name as subject_name, s.short_name as subject_short, t.name as topic_name
+             FROM questions q
+             JOIN subjects s ON s.id = q.subject_id
+             JOIN topics t ON t.id = q.topic_id
+             WHERE q.id IN (${placeholders})`
+          )
+          .all(...questionIds) as Array<{
+          id: number;
+          correct_option: string;
+          difficulty: string;
+          subject_name: string;
+          subject_short: string;
+          topic_name: string;
+        }>)
+      : [];
 
   const qMap = new Map(questions.map((q) => [q.id, q]));
 
@@ -340,6 +344,11 @@ export async function POST(
       accuracy: d.attempted > 0 ? Math.round((d.correct / d.attempted) * 1000) / 10 : 0,
     }));
 
+    const existingConfig = JSON.parse(String(attempt.config_json || "{}"));
+    if (codingResults && typeof codingResults === "object") {
+      existingConfig.codingResults = codingResults;
+    }
+
     db.prepare(
       `UPDATE test_attempts
        SET status = 'completed',
@@ -349,6 +358,7 @@ export async function POST(
            unattempted_count = ?,
            score_percentage = ?,
            time_taken_seconds = ?,
+           config_json = ?,
            answers_json = ?,
            section_breakdown_json = ?,
            topic_breakdown_json = ?,
@@ -362,6 +372,7 @@ export async function POST(
       unattemptedCount,
       scorePct,
       timeTakenSeconds,
+      JSON.stringify(existingConfig),
       JSON.stringify(answersMap),
       JSON.stringify(sectionBreakdown),
       JSON.stringify(topicBreakdown),

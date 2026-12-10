@@ -44,6 +44,19 @@ export function ensureSeeded(db: DatabaseSync): void {
     }
   }
 
+  // Upgrade legacy duplicate-tagged questions to the 100% unique question bank
+  const dupCount = db
+    .prepare(
+      `SELECT COUNT(*) as cnt FROM questions
+       WHERE question_text LIKE '%[Practice Variant%'
+          OR question_text LIKE '%[Case %'
+          OR question_text LIKE '%(Set %'`
+    )
+    .get() as { cnt: number };
+  if (dupCount.cnt > 0) {
+    syncUniqueQuestionBank(db);
+  }
+
   // Ensure all 100 High-Probability Full Mock Tests exist & use the Exact TCS NQT Pattern
   const exactMockCheck = db
     .prepare(
@@ -52,6 +65,81 @@ export function ensureSeeded(db: DatabaseSync): void {
     .get() as { cnt: number };
   if (exactMockCheck.cnt < 100) {
     seedHundredHighProbabilityMocks(db);
+  }
+}
+
+function syncUniqueQuestionBank(db: DatabaseSync): void {
+  db.exec("BEGIN TRANSACTION;");
+  try {
+    // Remove unreferenced legacy duplicate-variant questions
+    db.prepare(
+      `DELETE FROM questions
+       WHERE (question_text LIKE '%[Practice Variant%'
+           OR question_text LIKE '%[Case %'
+           OR question_text LIKE '%(Set %')
+         AND id NOT IN (SELECT DISTINCT question_id FROM user_answers)
+         AND id NOT IN (SELECT DISTINCT question_id FROM mistake_book)`
+    ).run();
+
+    const subjects = db
+      .prepare("SELECT id, slug FROM subjects")
+      .all() as Array<{ id: number; slug: string }>;
+    const topics = db
+      .prepare("SELECT id, slug FROM topics")
+      .all() as Array<{ id: number; slug: string }>;
+    const subjectIdBySlug = new Map(subjects.map((s) => [s.slug, s.id]));
+    const topicIdBySlug = new Map(topics.map((t) => [t.slug, t.id]));
+
+    const existingTexts = new Set(
+      (
+        db.prepare("SELECT question_text FROM questions").all() as Array<{
+          question_text: string;
+        }>
+      ).map((r) => r.question_text)
+    );
+
+    const allGenerated: GeneratedQuestion[] = [
+      ...generateNumericalAndAdvQuantQuestions(),
+      ...generateVerbalQuestions(),
+      ...generateReasoningQuestions(),
+      ...generateProgrammingQuestions(),
+      ...generateTopUpQuestions(),
+    ];
+
+    const insertQuestion = db.prepare(`
+      INSERT INTO questions (
+        subject_id, topic_id, question_text,
+        option_a, option_b, option_c, option_d,
+        correct_option, difficulty, source_type, explanation, shortcut
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const q of allGenerated) {
+      if (existingTexts.has(q.question_text)) continue;
+      existingTexts.add(q.question_text);
+      const subjectId = subjectIdBySlug.get(q.subjectSlug);
+      const topicId = topicIdBySlug.get(q.topicSlug);
+      if (!subjectId || !topicId) continue;
+
+      insertQuestion.run(
+        subjectId,
+        topicId,
+        q.question_text,
+        q.option_a,
+        q.option_b,
+        q.option_c,
+        q.option_d,
+        q.correct_option,
+        q.difficulty,
+        q.source_type,
+        q.explanation,
+        q.shortcut
+      );
+    }
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
   }
 }
 
