@@ -42,7 +42,7 @@ function pickDiverseUniqueQuestions(
         if (!usedIds.has(item.id) && !usedTexts.has(item.question_text)) {
           usedIds.add(item.id);
           usedTexts.add(item.question_text);
-          picked.push(item.id);
+          picked.push(Number(item.id));
           addedInRound = true;
         }
       }
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
       strictNoBacktrack = false,
     } = body;
 
-    const db = getDb();
+    const db = await getDb();
     let title = "TCS NQT Practice Test";
     let questionIds: number[] = [];
     let timeLimitSeconds = 1800;
@@ -85,7 +85,6 @@ export async function POST(req: NextRequest) {
     if (mode === "full_mock") {
       let sections: SectionConfig[] = [];
       let totalMins = 131;
-
       let mockSeed = 0;
       let highProbBias = false;
       let codingCount = 0;
@@ -97,26 +96,18 @@ export async function POST(req: NextRequest) {
         title = "Custom Configured Full Mock Test";
       } else {
         const mockRow = mockTestId
-          ? (db
-              .prepare("SELECT * FROM mock_tests WHERE id = ?")
-              .get(Number(mockTestId)) as
-              | {
-                  id: number;
-                  title: string;
-                  config_json: string;
-                  total_minutes: number;
-                }
-              | undefined)
-          : (db
-              .prepare("SELECT * FROM mock_tests ORDER BY id ASC LIMIT 1")
-              .get() as
-              | {
-                  id: number;
-                  title: string;
-                  config_json: string;
-                  total_minutes: number;
-                }
-              | undefined);
+          ? await db.get<{
+              id: number;
+              title: string;
+              config_json: string;
+              total_minutes: number;
+            }>("SELECT * FROM mock_tests WHERE id = ?", Number(mockTestId))
+          : await db.get<{
+              id: number;
+              title: string;
+              config_json: string;
+              total_minutes: number;
+            }>("SELECT * FROM mock_tests ORDER BY id ASC LIMIT 1");
 
         if (!mockRow) {
           return NextResponse.json(
@@ -128,7 +119,7 @@ export async function POST(req: NextRequest) {
         title = mockRow.title;
         const parsed = JSON.parse(mockRow.config_json);
         sections = parsed.sections || [];
-        totalMins = mockRow.total_minutes;
+        totalMins = Number(mockRow.total_minutes);
         configMeta.strictNoBacktrack = Boolean(parsed.strictNoBacktrack);
         mockSeed = Number(parsed.mockNumber || mockRow.id || 0);
         highProbBias = Boolean(parsed.highProbability);
@@ -149,31 +140,31 @@ export async function POST(req: NextRequest) {
 
       for (const sec of sections) {
         const candidates = highProbBias
-          ? (db
-              .prepare(
-                `SELECT q.id, q.topic_id, q.question_text FROM questions q
-                 JOIN subjects s ON s.id = q.subject_id
-                 JOIN topics t ON t.id = q.topic_id
-                 WHERE s.slug = ?
-                   AND q.question_text NOT LIKE '%[Practice Variant%'
-                   AND q.question_text NOT LIKE '%[Case %'
-                   AND q.question_text NOT LIKE '%(Set %'
-                 ORDER BY
-                   CASE WHEN t.priority = 'High' AND ((q.id + ?) % 4 != 0) THEN 0 ELSE 1 END ASC,
-                   ((q.id * 2654435761 + ? * 1013904223) % 1000003) ASC`
-              )
-              .all(sec.subjectSlug, mockSeed, mockSeed) as CandidateRow[])
-          : (db
-              .prepare(
-                `SELECT q.id, q.topic_id, q.question_text FROM questions q
-                 JOIN subjects s ON s.id = q.subject_id
-                 WHERE s.slug = ?
-                   AND q.question_text NOT LIKE '%[Practice Variant%'
-                   AND q.question_text NOT LIKE '%[Case %'
-                   AND q.question_text NOT LIKE '%(Set %'
-                 ORDER BY RANDOM()`
-              )
-              .all(sec.subjectSlug) as CandidateRow[]);
+          ? await db.all<CandidateRow>(
+              `SELECT q.id, q.topic_id, q.question_text FROM questions q
+               JOIN subjects s ON s.id = q.subject_id
+               JOIN topics t ON t.id = q.topic_id
+               WHERE s.slug = ?
+                 AND q.question_text NOT LIKE '%[Practice Variant%'
+                 AND q.question_text NOT LIKE '%[Case %'
+                 AND q.question_text NOT LIKE '%(Set %'
+               ORDER BY
+                 CASE WHEN t.priority = 'High' AND ((q.id + ?) % 4 != 0) THEN 0 ELSE 1 END ASC,
+                 ((CAST(q.id AS BIGINT) * 2654435761 + CAST(? AS BIGINT) * 1013904223) % 1000003) ASC`,
+              sec.subjectSlug,
+              mockSeed,
+              mockSeed
+            )
+          : await db.all<CandidateRow>(
+              `SELECT q.id, q.topic_id, q.question_text FROM questions q
+               JOIN subjects s ON s.id = q.subject_id
+               WHERE s.slug = ?
+                 AND q.question_text NOT LIKE '%[Practice Variant%'
+                 AND q.question_text NOT LIKE '%[Case %'
+                 AND q.question_text NOT LIKE '%(Set %'
+               ORDER BY RANDOM()`,
+              sec.subjectSlug
+            );
 
         const picked = pickDiverseUniqueQuestions(
           candidates,
@@ -199,25 +190,21 @@ export async function POST(req: NextRequest) {
       configMeta.sections = sectionRanges;
 
       if (codingCount > 0) {
-        const easyMed = db
-          .prepare(
-            "SELECT id FROM coding_problems WHERE difficulty IN ('Easy', 'Medium') ORDER BY id ASC"
-          )
-          .all() as Array<{ id: number }>;
-        const medHard = db
-          .prepare(
-            "SELECT id FROM coding_problems WHERE difficulty IN ('Medium', 'Hard') ORDER BY id ASC"
-          )
-          .all() as Array<{ id: number }>;
+        const easyMed = await db.all<{ id: number }>(
+          "SELECT id FROM coding_problems WHERE difficulty IN ('Easy', 'Medium') ORDER BY id ASC"
+        );
+        const medHard = await db.all<{ id: number }>(
+          "SELECT id FROM coding_problems WHERE difficulty IN ('Medium', 'Hard') ORDER BY id ASC"
+        );
 
         const selectedCodingIds: number[] = [];
         if (easyMed.length > 0) {
-          selectedCodingIds.push(easyMed[mockSeed % easyMed.length].id);
+          selectedCodingIds.push(Number(easyMed[mockSeed % easyMed.length].id));
         }
         if (medHard.length > 0) {
-          let p2 = medHard[(mockSeed * 3 + 1) % medHard.length].id;
+          let p2 = Number(medHard[(mockSeed * 3 + 1) % medHard.length].id);
           if (selectedCodingIds.includes(p2) && medHard.length > 1) {
-            p2 = medHard[(mockSeed * 3 + 2) % medHard.length].id;
+            p2 = Number(medHard[(mockSeed * 3 + 2) % medHard.length].id);
           }
           selectedCodingIds.push(p2);
         }
@@ -231,26 +218,33 @@ export async function POST(req: NextRequest) {
 
       timeLimitSeconds = totalMins * 60;
     } else if (mode === "section_mock") {
-      const subj = db
-        .prepare("SELECT * FROM subjects WHERE slug = ?")
-        .get(String(subjectSlug)) as
-        | { id: number; name: string; default_questions: number; default_minutes: number }
-        | undefined;
+      const subj = await db.get<{
+        id: number;
+        name: string;
+        default_questions: number;
+        default_minutes: number;
+      }>("SELECT * FROM subjects WHERE slug = ?", String(subjectSlug));
 
       if (!subj) {
         return NextResponse.json({ error: "Subject not found." }, { status: 404 });
       }
 
       const qCount = Math.min(100, Math.max(5, Number(count || subj.default_questions)));
-      const rows = db
-        .prepare(
-          `SELECT id FROM questions WHERE subject_id = ? ORDER BY RANDOM() LIMIT ?`
-        )
-        .all(subj.id, qCount) as Array<{ id: number }>;
+      const candidates = await db.all<CandidateRow>(
+        `SELECT id, topic_id, question_text FROM questions
+         WHERE subject_id = ?
+           AND question_text NOT LIKE '%[Practice Variant%'
+           AND question_text NOT LIKE '%[Case %'
+           AND question_text NOT LIKE '%(Set %'
+         ORDER BY RANDOM()`,
+        subj.id
+      );
 
-      questionIds = rows.map((r) => r.id);
+      questionIds = pickDiverseUniqueQuestions(candidates, qCount, new Set(), new Set());
       title = `${subj.name} — Section Mock`;
-      timeLimitSeconds = Math.round((qCount / subj.default_questions) * subj.default_minutes * 60);
+      timeLimitSeconds = Math.round(
+        (qCount / Number(subj.default_questions)) * Number(subj.default_minutes) * 60
+      );
       configMeta.sections = [
         {
           name: subj.name,
@@ -261,11 +255,13 @@ export async function POST(req: NextRequest) {
         },
       ];
     } else if (mode === "topic_practice") {
-      const qCount = [10, 20, 30, 50, 100].includes(Number(count))
-        ? Number(count)
-        : 20;
+      const qCount = [10, 20, 30, 50, 100].includes(Number(count)) ? Number(count) : 20;
 
-      const conditions: string[] = [];
+      const conditions: string[] = [
+        "q.question_text NOT LIKE '%[Practice Variant%'",
+        "q.question_text NOT LIKE '%[Case %'",
+        "q.question_text NOT LIKE '%(Set %'",
+      ];
       const params: (string | number)[] = [];
 
       if (subjectSlug && subjectSlug !== "all") {
@@ -281,21 +277,20 @@ export async function POST(req: NextRequest) {
         params.push(String(difficulty));
       }
 
-      const whereClause =
-        conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const whereClause = `WHERE ${conditions.join(" AND ")}`;
 
-      const rows = db
-        .prepare(
-          `SELECT q.id FROM questions q
-           JOIN subjects s ON s.id = q.subject_id
-           JOIN topics t ON t.id = q.topic_id
-           ${whereClause}
-           ORDER BY RANDOM()
-           LIMIT ?`
-        )
-        .all(...params, qCount) as Array<{ id: number }>;
+      const rows = await db.all<{ id: number }>(
+        `SELECT q.id FROM questions q
+         JOIN subjects s ON s.id = q.subject_id
+         JOIN topics t ON t.id = q.topic_id
+         ${whereClause}
+         ORDER BY RANDOM()
+         LIMIT ?`,
+        ...params,
+        qCount
+      );
 
-      questionIds = rows.map((r) => r.id);
+      questionIds = rows.map((r) => Number(r.id));
       title =
         topicSlug && topicSlug !== "all"
           ? `Topic Practice (${difficulty}) — ${topicSlug.replace(/-/g, " ")}`
@@ -311,14 +306,14 @@ export async function POST(req: NextRequest) {
         },
       ];
     } else if (mode === "mistake_mock") {
-      const rows = db
-        .prepare(
-          `SELECT question_id as id FROM mistake_book
-           WHERE user_id = ? AND is_mastered = 0
-           ORDER BY is_difficult DESC, attempt_count DESC, RANDOM()
-           LIMIT ?`
-        )
-        .all(user.id, Math.min(50, Number(count || 25))) as Array<{ id: number }>;
+      const rows = await db.all<{ id: number }>(
+        `SELECT question_id as id FROM mistake_book
+         WHERE user_id = ? AND is_mastered = 0
+         ORDER BY is_difficult DESC, attempt_count DESC, RANDOM()
+         LIMIT ?`,
+        user.id,
+        Math.min(50, Number(count || 25))
+      );
 
       if (rows.length === 0) {
         return NextResponse.json(
@@ -327,7 +322,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      questionIds = rows.map((r) => r.id);
+      questionIds = rows.map((r) => Number(r.id));
       title = "Mistake Book Recovery Mock";
       timeLimitSeconds = Math.max(600, questionIds.length * 75);
       configMeta.sections = [
@@ -340,13 +335,15 @@ export async function POST(req: NextRequest) {
         },
       ];
     } else if (mode === "daily_challenge") {
-      const rows = db
-        .prepare(
-          `SELECT id FROM questions ORDER BY RANDOM() LIMIT 15`
-        )
-        .all() as Array<{ id: number }>;
+      const candidates = await db.all<CandidateRow>(
+        `SELECT id, topic_id, question_text FROM questions
+         WHERE question_text NOT LIKE '%[Practice Variant%'
+           AND question_text NOT LIKE '%[Case %'
+           AND question_text NOT LIKE '%(Set %'
+         ORDER BY RANDOM()`
+      );
 
-      questionIds = rows.map((r) => r.id);
+      questionIds = pickDiverseUniqueQuestions(candidates, 15, new Set(), new Set());
       title = `Daily Practice Challenge (${new Date().toISOString().slice(0, 10)})`;
       timeLimitSeconds = 15 * 75;
       configMeta.sections = [
@@ -369,23 +366,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const res = db
-      .prepare(
-        `INSERT INTO test_attempts (
-           user_id, mock_test_id, title, mode, status,
-           total_questions, time_limit_seconds, config_json, question_ids_json
-         ) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)`
-      )
-      .run(
-        user.id,
-        mockTestId ? Number(mockTestId) : null,
-        title,
-        String(mode),
-        questionIds.length,
-        timeLimitSeconds,
-        JSON.stringify(configMeta),
-        JSON.stringify(questionIds)
-      );
+    const res = await db.run(
+      `INSERT INTO test_attempts (
+         user_id, mock_test_id, title, mode, status,
+         total_questions, time_limit_seconds, config_json, question_ids_json
+       ) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)`,
+      user.id,
+      mockTestId ? Number(mockTestId) : null,
+      title,
+      String(mode),
+      questionIds.length,
+      timeLimitSeconds,
+      JSON.stringify(configMeta),
+      JSON.stringify(questionIds)
+    );
 
     return NextResponse.json(
       { attemptId: Number(res.lastInsertRowid), totalQuestions: questionIds.length },

@@ -70,17 +70,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const problem = db
-      .prepare("SELECT * FROM coding_problems WHERE id = ?")
-      .get(Number(problemId)) as
-      | {
-          id: number;
-          sample_input: string;
-          sample_output: string;
-          hidden_tests_json: string;
-        }
-      | undefined;
+    const db = await getDb();
+    const problem = await db.get<{
+      id: number;
+      sample_input: string;
+      sample_output: string;
+      hidden_tests_json: string;
+    }>("SELECT * FROM coding_problems WHERE id = ?", Number(problemId));
 
     if (!problem) {
       return NextResponse.json({ error: "Coding problem not found." }, { status: 404 });
@@ -144,12 +140,11 @@ export async function POST(req: NextRequest) {
     const status =
       passed === total ? "Accepted" : passed > 0 ? "Partial Pass" : "Wrong Answer / Error";
 
-    db.prepare(
+    await db.run(
       `INSERT INTO coding_submissions (
          user_id, problem_id, language, code, passed_tests, total_tests,
          pass_percentage, status, execution_time_ms, stdout, stderr
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       user.id,
       problem.id,
       language,

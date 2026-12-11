@@ -17,7 +17,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const { name, target_role } = await req.json();
-  const db = getDb();
+  const db = await getDb();
 
   const nextName =
     typeof name === "string" && name.trim().length > 0 ? name.trim() : user.name;
@@ -25,7 +25,8 @@ export async function PATCH(req: NextRequest) {
     ? target_role
     : user.target_role;
 
-  db.prepare("UPDATE users SET name = ?, target_role = ? WHERE id = ?").run(
+  await db.run(
+    "UPDATE users SET name = ?, target_role = ? WHERE id = ?",
     nextName,
     nextTarget,
     user.id

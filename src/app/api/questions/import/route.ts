@@ -29,14 +29,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const { format, payload } = await req.json();
-    const db = getDb();
+    const db = await getDb();
 
-    const subjects = db
-      .prepare("SELECT id, slug, name FROM subjects")
-      .all() as Array<{ id: number; slug: string; name: string }>;
-    const topics = db
-      .prepare("SELECT id, subject_id, slug, name FROM topics")
-      .all() as Array<{ id: number; subject_id: number; slug: string; name: string }>;
+    const subjects = await db.all<{ id: number; slug: string; name: string }>(
+      "SELECT id, slug, name FROM subjects"
+    );
+    const topics = await db.all<{ id: number; subject_id: number; slug: string; name: string }>(
+      "SELECT id, subject_id, slug, name FROM topics"
+    );
 
     let items: Array<Record<string, string>> = [];
 
@@ -70,31 +70,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unsupported format. Use json or csv." }, { status: 400 });
     }
 
-    const insertQ = db.prepare(`
-      INSERT INTO questions (
-        subject_id, topic_id, question_text,
-        option_a, option_b, option_c, option_d,
-        correct_option, difficulty, source_type, explanation, shortcut
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
     let inserted = 0;
     let skipped = 0;
 
-    db.exec("BEGIN TRANSACTION;");
-    try {
+    await db.transaction(async (tx) => {
       for (const item of items) {
-        const subjMatch = subjects.find(
-          (s) =>
-            s.slug === item.subject_slug ||
-            s.name.toLowerCase() === String(item.subject || "").toLowerCase()
-        ) || subjects[0];
+        const subjMatch =
+          subjects.find(
+            (s) =>
+              s.slug === item.subject_slug ||
+              s.name.toLowerCase() === String(item.subject || "").toLowerCase()
+          ) || subjects[0];
 
-        const topicMatch = topics.find(
-          (t) =>
-            t.slug === item.topic_slug ||
-            t.name.toLowerCase() === String(item.topic || "").toLowerCase()
-        ) || topics.find((t) => t.subject_id === subjMatch.id)!;
+        const topicMatch =
+          topics.find(
+            (t) =>
+              t.slug === item.topic_slug ||
+              t.name.toLowerCase() === String(item.topic || "").toLowerCase()
+          ) || topics.find((t) => Number(t.subject_id) === Number(subjMatch.id))!;
 
         const qText = String(item.question_text || "").trim();
         const ans = String(item.correct_option || "").trim().toUpperCase();
@@ -111,15 +104,21 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
-        const dup = db
-          .prepare("SELECT id FROM questions WHERE question_text = ?")
-          .get(qText);
+        const dup = await tx.get(
+          "SELECT id FROM questions WHERE question_text = ?",
+          qText
+        );
         if (dup) {
           skipped++;
           continue;
         }
 
-        insertQ.run(
+        await tx.run(
+          `INSERT INTO questions (
+            subject_id, topic_id, question_text,
+            option_a, option_b, option_c, option_d,
+            correct_option, difficulty, source_type, explanation, shortcut
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           subjMatch.id,
           topicMatch.id,
           qText,
@@ -141,11 +140,7 @@ export async function POST(req: NextRequest) {
         );
         inserted++;
       }
-      db.exec("COMMIT;");
-    } catch (e) {
-      db.exec("ROLLBACK;");
-      throw e;
-    }
+    });
 
     return NextResponse.json({ inserted, skipped });
   } catch (error) {

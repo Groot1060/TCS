@@ -78,34 +78,35 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const decoded = await verifySessionToken(token);
   if (!decoded) return null;
 
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT id, name, email, role, target_role, streak_days, last_active_date
-       FROM users WHERE id = ?`
-    )
-    .get(decoded.userId) as AuthUser | undefined;
+  const db = await getDb();
+  const row = await db.get<AuthUser>(
+    `SELECT id, name, email, role, target_role, streak_days, last_active_date
+     FROM users WHERE id = ?`,
+    decoded.userId
+  );
 
   return row ?? null;
 }
 
-export function updateUserStreak(userId: number): void {
-  const db = getDb();
+export async function updateUserStreak(userId: number): Promise<void> {
+  const db = await getDb();
   const today = new Date().toISOString().slice(0, 10);
-  const user = db
-    .prepare("SELECT streak_days, last_active_date FROM users WHERE id = ?")
-    .get(userId) as
-    | { streak_days: number; last_active_date: string | null }
-    | undefined;
+  const user = await db.get<{ streak_days: number; last_active_date: string | null }>(
+    "SELECT streak_days, last_active_date FROM users WHERE id = ?",
+    userId
+  );
 
   if (!user) return;
   if (user.last_active_date === today) return;
 
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const nextStreak =
-    user.last_active_date === yesterday ? user.streak_days + 1 : 1;
+    user.last_active_date === yesterday ? Number(user.streak_days) + 1 : 1;
 
-  db.prepare(
-    "UPDATE users SET streak_days = ?, last_active_date = ? WHERE id = ?"
-  ).run(nextStreak, today, userId);
+  await db.run(
+    "UPDATE users SET streak_days = ?, last_active_date = ? WHERE id = ?",
+    nextStreak,
+    today,
+    userId
+  );
 }

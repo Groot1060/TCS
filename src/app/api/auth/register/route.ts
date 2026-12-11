@@ -29,10 +29,8 @@ export async function POST(req: NextRequest) {
       ? targetRole
       : "Digital";
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE email = ?")
-      .get(normalizedEmail);
+    const db = await getDb();
+    const existing = await db.get("SELECT id FROM users WHERE email = ?", normalizedEmail);
     if (existing) {
       return NextResponse.json(
         { error: "An account with this email already exists." },
@@ -43,12 +41,15 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
     const today = new Date().toISOString().slice(0, 10);
 
-    const res = db
-      .prepare(
-        `INSERT INTO users (name, email, password_hash, role, target_role, streak_days, last_active_date)
-         VALUES (?, ?, ?, 'student', ?, 1, ?)`
-      )
-      .run(String(name).trim(), normalizedEmail, passwordHash, validTarget, today);
+    const res = await db.run(
+      `INSERT INTO users (name, email, password_hash, role, target_role, streak_days, last_active_date)
+       VALUES (?, ?, ?, 'student', ?, 1, ?)`,
+      String(name).trim(),
+      normalizedEmail,
+      passwordHash,
+      validTarget,
+      today
+    );
 
     const userId = Number(res.lastInsertRowid);
     const token = await signSessionToken({

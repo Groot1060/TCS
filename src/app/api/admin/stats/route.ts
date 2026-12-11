@@ -8,44 +8,44 @@ export async function GET() {
     return NextResponse.json({ error: "Admin access required." }, { status: 403 });
   }
 
-  const db = getDb();
-  const totalQuestions = (
-    db.prepare("SELECT COUNT(*) as c FROM questions").get() as { c: number }
-  ).c;
-  const totalUsers = (
-    db.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number }
-  ).c;
-  const totalAttempts = (
-    db.prepare("SELECT COUNT(*) as c FROM test_attempts WHERE status = 'completed'").get() as { c: number }
-  ).c;
-  const totalCoding = (
-    db.prepare("SELECT COUNT(*) as c FROM coding_problems").get() as { c: number }
-  ).c;
+  const db = await getDb();
+  const totalQuestions = Number(
+    (await db.get<{ c: number | string }>("SELECT COUNT(*) as c FROM questions"))?.c || 0
+  );
+  const totalUsers = Number(
+    (await db.get<{ c: number | string }>("SELECT COUNT(*) as c FROM users"))?.c || 0
+  );
+  const totalAttempts = Number(
+    (
+      await db.get<{ c: number | string }>(
+        "SELECT COUNT(*) as c FROM test_attempts WHERE status = 'completed'"
+      )
+    )?.c || 0
+  );
+  const totalCoding = Number(
+    (await db.get<{ c: number | string }>("SELECT COUNT(*) as c FROM coding_problems"))?.c || 0
+  );
 
-  const bySubject = db
-    .prepare(
-      `SELECT s.name, s.slug, COUNT(q.id) as count,
-              SUM(q.times_attempted) as attempts,
-              SUM(q.times_correct) as correct
-       FROM subjects s
-       LEFT JOIN questions q ON q.subject_id = s.id
-       GROUP BY s.id
-       ORDER BY s.order_index ASC`
-    )
-    .all();
+  const bySubject = await db.all(
+    `SELECT s.name, s.slug, COUNT(q.id) as count,
+            SUM(q.times_attempted) as attempts,
+            SUM(q.times_correct) as correct
+     FROM subjects s
+     LEFT JOIN questions q ON q.subject_id = s.id
+     GROUP BY s.id
+     ORDER BY s.order_index ASC`
+  );
 
-  const mostMissed = db
-    .prepare(
-      `SELECT q.id, q.question_text, q.difficulty, q.times_attempted, q.times_correct,
-              s.short_name as subject, t.name as topic
-       FROM questions q
-       JOIN subjects s ON s.id = q.subject_id
-       JOIN topics t ON t.id = q.topic_id
-       WHERE q.times_attempted > 0
-       ORDER BY (CAST(q.times_correct AS FLOAT) / q.times_attempted) ASC, q.times_attempted DESC
-       LIMIT 10`
-    )
-    .all();
+  const mostMissed = await db.all(
+    `SELECT q.id, q.question_text, q.difficulty, q.times_attempted, q.times_correct,
+            s.short_name as subject, t.name as topic
+     FROM questions q
+     JOIN subjects s ON s.id = q.subject_id
+     JOIN topics t ON t.id = q.topic_id
+     WHERE q.times_attempted > 0
+     ORDER BY (CAST(q.times_correct AS FLOAT) / q.times_attempted) ASC, q.times_attempted DESC
+     LIMIT 10`
+  );
 
   return NextResponse.json({
     summary: { totalQuestions, totalUsers, totalAttempts, totalCoding },

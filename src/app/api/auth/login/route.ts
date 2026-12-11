@@ -18,23 +18,20 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-    const db = getDb();
-    const user = db
-      .prepare(
-        `SELECT id, name, email, password_hash, role, target_role, streak_days
-         FROM users WHERE email = ?`
-      )
-      .get(normalizedEmail) as
-      | {
-          id: number;
-          name: string;
-          email: string;
-          password_hash: string;
-          role: "student" | "admin";
-          target_role: "Ninja" | "Digital" | "Prime";
-          streak_days: number;
-        }
-      | undefined;
+    const db = await getDb();
+    const user = await db.get<{
+      id: number;
+      name: string;
+      email: string;
+      password_hash: string;
+      role: "student" | "admin";
+      target_role: "Ninja" | "Digital" | "Prime";
+      streak_days: number;
+    }>(
+      `SELECT id, name, email, password_hash, role, target_role, streak_days
+       FROM users WHERE email = ?`,
+      normalizedEmail
+    );
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return NextResponse.json(
@@ -43,22 +40,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    updateUserStreak(user.id);
+    await updateUserStreak(Number(user.id));
 
     const token = await signSessionToken({
-      userId: user.id,
+      userId: Number(user.id),
       email: user.email,
       role: user.role,
     });
 
     const response = NextResponse.json({
       user: {
-        id: user.id,
+        id: Number(user.id),
         name: user.name,
         email: user.email,
         role: user.role,
         target_role: user.target_role,
-        streak_days: user.streak_days,
+        streak_days: Number(user.streak_days),
       },
     });
 

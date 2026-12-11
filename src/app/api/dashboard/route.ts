@@ -8,19 +8,9 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const db = getDb();
+  const db = await getDb();
 
-  const completedAttempts = db
-    .prepare(
-      `SELECT id, title, mode, total_questions, attempted_count, correct_count,
-              incorrect_count, unattempted_count, score_percentage,
-              time_limit_seconds, time_taken_seconds,
-              section_breakdown_json, topic_breakdown_json, completed_at
-       FROM test_attempts
-       WHERE user_id = ? AND status = 'completed'
-       ORDER BY completed_at DESC`
-    )
-    .all(user.id) as Array<{
+  const completedAttempts = await db.all<{
     id: number;
     title: string;
     mode: string;
@@ -35,38 +25,52 @@ export async function GET() {
     section_breakdown_json: string;
     topic_breakdown_json: string;
     completed_at: string;
-  }>;
+  }>(
+    `SELECT id, title, mode, total_questions, attempted_count, correct_count,
+            incorrect_count, unattempted_count, score_percentage,
+            time_limit_seconds, time_taken_seconds,
+            section_breakdown_json, topic_breakdown_json, completed_at
+     FROM test_attempts
+     WHERE user_id = ? AND status = 'completed'
+     ORDER BY completed_at DESC`,
+    user.id
+  );
 
-  const inProgressAttempt = db
-    .prepare(
-      `SELECT id, title, mode, total_questions, started_at
-       FROM test_attempts
-       WHERE user_id = ? AND status = 'in_progress'
-       ORDER BY started_at DESC LIMIT 1`
-    )
-    .get(user.id);
+  const inProgressAttempt = await db.get<{
+    id: number;
+    title: string;
+    mode: string;
+    total_questions: number;
+    started_at: string;
+  }>(
+    `SELECT id, title, mode, total_questions, started_at
+     FROM test_attempts
+     WHERE user_id = ? AND status = 'in_progress'
+     ORDER BY started_at DESC LIMIT 1`,
+    user.id
+  );
 
   const mockTestsCount = completedAttempts.filter(
     (a) => a.mode === "full_mock" || a.mode === "section_mock"
   ).length;
 
   const totalSolved = completedAttempts.reduce(
-    (sum, a) => sum + a.attempted_count,
+    (sum, a) => sum + Number(a.attempted_count || 0),
     0
   );
   const totalCorrect = completedAttempts.reduce(
-    (sum, a) => sum + a.correct_count,
+    (sum, a) => sum + Number(a.correct_count || 0),
     0
   );
   const totalIncorrect = completedAttempts.reduce(
-    (sum, a) => sum + a.incorrect_count,
+    (sum, a) => sum + Number(a.incorrect_count || 0),
     0
   );
 
   const avgScore =
     completedAttempts.length > 0
       ? Math.round(
-          (completedAttempts.reduce((s, a) => s + a.score_percentage, 0) /
+          (completedAttempts.reduce((s, a) => s + Number(a.score_percentage || 0), 0) /
             completedAttempts.length) *
             10
         ) / 10
@@ -74,27 +78,32 @@ export async function GET() {
 
   const highestScore =
     completedAttempts.length > 0
-      ? Math.max(...completedAttempts.map((a) => a.score_percentage))
+      ? Math.max(...completedAttempts.map((a) => Number(a.score_percentage || 0)))
       : 0;
 
   const accuracy =
     totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 1000) / 10 : 0;
 
-  const reviewedRow = db
-    .prepare(
-      `SELECT COUNT(*) as cnt FROM user_answers WHERE user_id = ? AND marked_for_review = 1`
-    )
-    .get(user.id) as { cnt: number };
+  const reviewedRow = await db.get<{ cnt: number | string }>(
+    `SELECT COUNT(*) as cnt FROM user_answers WHERE user_id = ? AND marked_for_review = 1`,
+    user.id
+  );
 
-  const mistakeCountRow = db
-    .prepare(
-      `SELECT COUNT(*) as cnt FROM mistake_book WHERE user_id = ? AND is_mastered = 0`
-    )
-    .get(user.id) as { cnt: number };
+  const mistakeCountRow = await db.get<{ cnt: number | string }>(
+    `SELECT COUNT(*) as cnt FROM mistake_book WHERE user_id = ? AND is_mastered = 0`,
+    user.id
+  );
 
-  // Subject performance from user_answers
-  const subjectStats = db
-    .prepare(
+  const subjectStats = (
+    await db.all<{
+      id: number;
+      slug: string;
+      name: string;
+      short_name: string;
+      attempted: number | string;
+      correct: number | string | null;
+      avg_time: number | string | null;
+    }>(
       `SELECT s.id, s.slug, s.name, s.short_name,
               COUNT(ua.id) as attempted,
               SUM(ua.is_correct) as correct,
@@ -103,24 +112,21 @@ export async function GET() {
        LEFT JOIN questions q ON q.subject_id = s.id
        LEFT JOIN user_answers ua ON ua.question_id = q.id AND ua.user_id = ? AND ua.selected_option IS NOT NULL
        GROUP BY s.id
-       ORDER BY s.order_index ASC`
+       ORDER BY s.order_index ASC`,
+      user.id
     )
-    .all(user.id) as Array<{
-    id: number;
-    slug: string;
-    name: string;
-    short_name: string;
-    attempted: number;
-    correct: number | null;
-    avg_time: number | null;
-  }>;
+  ).map((s) => ({
+    ...s,
+    attempted: Number(s.attempted || 0),
+    correct: Number(s.correct || 0),
+    avg_time: Number(s.avg_time || 0),
+  }));
 
   const attemptedSubjects = subjectStats
     .filter((s) => s.attempted > 0)
     .map((s) => ({
       ...s,
-      correct: s.correct ?? 0,
-      accuracy: Math.round(((s.correct ?? 0) / s.attempted) * 1000) / 10,
+      accuracy: Math.round((s.correct / s.attempted) * 1000) / 10,
     }));
 
   attemptedSubjects.sort((a, b) => b.accuracy - a.accuracy);
@@ -133,9 +139,16 @@ export async function GET() {
       ? attemptedSubjects[0].short_name
       : "Not yet assessed";
 
-  // Topic performance for recommendations
-  const topicStats = db
-    .prepare(
+  const topicStats = (
+    await db.all<{
+      id: number;
+      slug: string;
+      name: string;
+      subject_name: string;
+      priority: string;
+      attempted: number | string;
+      correct: number | string | null;
+    }>(
       `SELECT t.id, t.slug, t.name, s.name as subject_name, t.priority,
               COUNT(ua.id) as attempted,
               SUM(ua.is_correct) as correct
@@ -143,24 +156,20 @@ export async function GET() {
        JOIN subjects s ON s.id = t.subject_id
        LEFT JOIN questions q ON q.topic_id = t.id
        LEFT JOIN user_answers ua ON ua.question_id = q.id AND ua.user_id = ? AND ua.selected_option IS NOT NULL
-       GROUP BY t.id`
+       GROUP BY t.id, s.name`,
+      user.id
     )
-    .all(user.id) as Array<{
-    id: number;
-    slug: string;
-    name: string;
-    subject_name: string;
-    priority: string;
-    attempted: number;
-    correct: number | null;
-  }>;
+  ).map((t) => ({
+    ...t,
+    attempted: Number(t.attempted || 0),
+    correct: Number(t.correct || 0),
+  }));
 
   const weakTopics = topicStats
     .filter((t) => t.attempted > 0)
     .map((t) => ({
       ...t,
-      correct: t.correct ?? 0,
-      accuracy: Math.round(((t.correct ?? 0) / t.attempted) * 1000) / 10,
+      accuracy: Math.round((t.correct / t.attempted) * 1000) / 10,
     }))
     .sort((a, b) => a.accuracy - b.accuracy)
     .slice(0, 6);
@@ -183,13 +192,12 @@ export async function GET() {
         )
       : 0;
 
-  const codingStats = db
-    .prepare(
-      `SELECT COUNT(DISTINCT problem_id) as solved_problems
-       FROM coding_submissions
-       WHERE user_id = ? AND pass_percentage = 100`
-    )
-    .get(user.id) as { solved_problems: number };
+  const codingStats = await db.get<{ solved_problems: number | string }>(
+    `SELECT COUNT(DISTINCT problem_id) as solved_problems
+     FROM coding_submissions
+     WHERE user_id = ? AND pass_percentage = 100`,
+    user.id
+  );
 
   return NextResponse.json({
     stats: {
@@ -200,34 +208,34 @@ export async function GET() {
       accuracy,
       totalQuestionsSolved: totalSolved,
       incorrectAnswers: totalIncorrect,
-      markedForReview: reviewedRow.cnt,
-      activeMistakes: mistakeCountRow.cnt,
+      markedForReview: Number(reviewedRow?.cnt || 0),
+      activeMistakes: Number(mistakeCountRow?.cnt || 0),
       strongestSubject,
       weakestSubject,
-      streakDays: user.streak_days,
+      streakDays: Number(user.streak_days || 1),
       overallProgress,
-      codingSolved: codingStats.solved_problems,
+      codingSolved: Number(codingStats?.solved_problems || 0),
     },
     subjectPerformance: subjectStats.map((s) => ({
       name: s.short_name,
       fullName: s.name,
       attempted: s.attempted,
-      correct: s.correct ?? 0,
+      correct: s.correct,
       accuracy:
         s.attempted > 0
-          ? Math.round(((s.correct ?? 0) / s.attempted) * 1000) / 10
+          ? Math.round((s.correct / s.attempted) * 1000) / 10
           : 0,
-      avgTime: s.avg_time ?? 0,
+      avgTime: s.avg_time,
     })),
     recentTests: completedAttempts.slice(0, 50).map((a) => ({
-      id: a.id,
+      id: Number(a.id),
       title: a.title,
       mode: a.mode,
-      totalQuestions: a.total_questions,
-      correctCount: a.correct_count,
-      incorrectCount: a.incorrect_count,
-      scorePercentage: a.score_percentage,
-      timeTakenSeconds: a.time_taken_seconds,
+      totalQuestions: Number(a.total_questions),
+      correctCount: Number(a.correct_count),
+      incorrectCount: Number(a.incorrect_count),
+      scorePercentage: Number(a.score_percentage),
+      timeTakenSeconds: Number(a.time_taken_seconds),
       completedAt: a.completed_at,
     })),
     scoreTrend: completedAttempts
@@ -236,7 +244,7 @@ export async function GET() {
       .map((a, idx) => ({
         label: `#${idx + 1}`,
         title: a.title,
-        score: a.score_percentage,
+        score: Number(a.score_percentage),
       })),
     recommendedTopics,
     inProgressAttempt: inProgressAttempt ?? null,

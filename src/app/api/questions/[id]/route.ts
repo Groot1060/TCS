@@ -13,22 +13,22 @@ export async function PATCH(
 
   const { id } = await context.params;
   const body = await req.json();
-  const db = getDb();
+  const db = await getDb();
 
-  const existing = db
-    .prepare("SELECT * FROM questions WHERE id = ?")
-    .get(Number(id)) as Record<string, unknown> | undefined;
+  const existing = await db.get<Record<string, unknown>>(
+    "SELECT * FROM questions WHERE id = ?",
+    Number(id)
+  );
 
   if (!existing) {
     return NextResponse.json({ error: "Question not found." }, { status: 404 });
   }
 
-  db.prepare(
+  await db.run(
     `UPDATE questions
      SET question_text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?,
          correct_option = ?, difficulty = ?, source_type = ?, explanation = ?, shortcut = ?
-     WHERE id = ?`
-  ).run(
+     WHERE id = ?`,
     body.question_text ?? existing.question_text,
     body.option_a ?? existing.option_a,
     body.option_b ?? existing.option_b,
@@ -55,7 +55,7 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const db = getDb();
-  db.prepare("DELETE FROM questions WHERE id = ?").run(Number(id));
+  const db = await getDb();
+  await db.run("DELETE FROM questions WHERE id = ?", Number(id));
   return NextResponse.json({ deleted: true });
 }
